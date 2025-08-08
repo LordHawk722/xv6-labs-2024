@@ -1,0 +1,11 @@
+1.kernel/trap.c中的usertrap()函数调用了syscall()函数调用了syscall
+2.p->trapframe->a7的值是0x7，代表SYS_exec的系统调用号
+3.处于用户态
+4.lw	a3,0(zero) 
+
+
+
+
+
+
+
