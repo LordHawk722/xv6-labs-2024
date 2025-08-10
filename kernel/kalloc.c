@@ -23,13 +23,51 @@ struct {
   struct run *freelist;
 } kmem;
 
+#define MEGAPAGE_SIZE (2*1024*1024)
+#ifndef NSUPERPAGES
+#define NSUPERPAGES 16   
+#endif
+
+struct srun {
+  struct srun *next;
+};
+
+struct {
+  struct spinlock lock;
+  struct srun *freelist;
+} superpool;
+
+void *superalloc(void);
+void superfree(void *pa);
+
 void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
-  freerange(end, (void*)PHYSTOP);
-}
+  initlock(&superpool.lock, "super");
+  uint64 top = (uint64)PHYSTOP;
+  uint64 reserve_bytes = (uint64)NSUPERPAGES * MEGAPAGE_SIZE;
+  uint64 reserve_start = (top > reserve_bytes) ? (top - reserve_bytes) : 0;
+  reserve_start = (reserve_start + MEGAPAGE_SIZE - 1) & ~(MEGAPAGE_SIZE - 1);
+  if(reserve_start < (uint64)end){
+    freerange(end, (void*)PHYSTOP);
+    superpool.freelist = 0;
+    return;
+  }
 
+  freerange(end, (void*)reserve_start);
+  superpool.freelist = 0;
+  uint64 p;
+  for(p = reserve_start; p + MEGAPAGE_SIZE <= top; p += MEGAPAGE_SIZE){
+    void *addr = (void*)p;
+    struct srun *sr = (struct srun*)addr;
+    memset(addr, 1, MEGAPAGE_SIZE);
+    acquire(&superpool.lock);
+    sr->next = superpool.freelist;
+    superpool.freelist = sr;
+    release(&superpool.lock);
+  }
+}
 void
 freerange(void *pa_start, void *pa_end)
 {
@@ -79,4 +117,40 @@ kalloc(void)
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
+}
+
+void *
+superalloc(void)
+{
+  struct srun *s;
+
+  acquire(&superpool.lock);
+  s = superpool.freelist;
+  if(s)
+    superpool.freelist = s->next;
+  release(&superpool.lock);
+
+  if(s)
+    memset((char*)s, 5, MEGAPAGE_SIZE);
+  return (void*)s;
+}
+
+
+void
+superfree(void *pa)
+{
+  struct srun *s;
+
+  if(pa == 0)
+    panic("superfree: null");
+  if(((uint64)pa % MEGAPAGE_SIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
+    panic("superfree");
+
+  memset(pa, 1, MEGAPAGE_SIZE);
+
+  s = (struct srun*)pa;
+  acquire(&superpool.lock);
+  s->next = superpool.freelist;
+  superpool.freelist = s;
+  release(&superpool.lock);
 }

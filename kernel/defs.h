@@ -237,3 +237,6 @@ void            netinit(void);
 void            net_rx(char *buf, int len);
 
 #endif
+void *superalloc(void);
+void superfree(void *pa);
+pte_t* walk2(pagetable_t, uint64, int, int *);

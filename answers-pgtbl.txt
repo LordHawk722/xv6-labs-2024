@@ -1,0 +1,16 @@
+init
+mian
+mian
+mian
+bits/stdc++.h
+using namespace std;
+
+
+
+
+
+
+
+
+
+
