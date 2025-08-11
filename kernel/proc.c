@@ -145,7 +145,11 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
-
+  p->alarm_interval = 0;
+  p->alarm_ticks = 0;
+  p->alarm_handler = 0;
+  p->alarm_enabled = 0;
+  p->handling_alarm = 0;
   return p;
 }
 
@@ -168,6 +172,11 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->alarm_interval = 0;
+  p->alarm_ticks = 0;
+  p->alarm_handler = 0;
+  p->alarm_enabled = 0;
+  p->handling_alarm = 0;
   p->state = UNUSED;
 }
 
@@ -301,6 +310,11 @@ fork(void)
 
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
+  np->alarm_interval = p->alarm_interval;
+  np->alarm_ticks = p->alarm_ticks;
+  np->alarm_handler = p->alarm_handler;
+  np->alarm_enabled = p->alarm_enabled;
+  np->handling_alarm = 0; 
 
   // increment reference counts on open file descriptors.
   for(i = 0; i < NOFILE; i++)

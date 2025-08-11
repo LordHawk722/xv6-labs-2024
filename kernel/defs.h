@@ -187,3 +187,7 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
+void backtrace(void);
+uint64 sys_sigalarm(void);
+uint64 sys_sigreturn(void);

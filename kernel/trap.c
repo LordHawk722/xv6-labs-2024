@@ -72,6 +72,19 @@ usertrap(void)
     printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
     setkilled(p);
   }
+  if(which_dev == 2 && p != 0){
+    if(p->alarm_enabled && !p->handling_alarm){
+      if(p->alarm_ticks > 0)
+        p->alarm_ticks--;
+      if(p->alarm_ticks == 0){
+        memmove(&p->alarm_tf, p->trapframe, sizeof(struct trapframe));
+        p->handling_alarm = 1;
+        p->alarm_ticks = p->alarm_interval;
+        p->trapframe->epc = p->alarm_handler;
+      }
+    }
+  }
+
 
   if(killed(p))
     exit(-1);
