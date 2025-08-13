@@ -68,9 +68,38 @@ usertrap(void)
   } else if((which_dev = devintr()) != 0){
     // ok
   } else {
-    printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
-    printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
-    setkilled(p);
+    uint64 scause = r_scause();
+    if((scause == 13 || scause == 15)){ 
+      uint64 va = r_stval();
+      if(va >= p->sz || va >= MAXVA){
+        setkilled(p);
+      } else {
+        pte_t *pte = walk(p->pagetable, va, 0);
+        if(pte && (*pte & PTE_V) && (*pte & PTE_U)){
+          if((*pte & PTE_COW) && (scause == 15)){ 
+            uint64 pa_old = PTE2PA(*pte);
+            char *mem = kalloc();
+            if(mem == 0){
+              setkilled(p);
+            } else {
+              memmove(mem, (char*)pa_old, PGSIZE);
+              *pte = PA2PTE(mem) | ((PTE_FLAGS(*pte) & ~(PTE_COW)) | PTE_W);
+              sfence_vma();
+              decref(pa_old);
+            }
+          } else if((*pte & PTE_COW) && scause == 13){
+          } else {
+            setkilled(p);
+          }
+        } else {
+          setkilled(p);
+        }
+      }
+    } else {
+      printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
+      printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
+      setkilled(p);
+    }
   }
 
   if(killed(p))
