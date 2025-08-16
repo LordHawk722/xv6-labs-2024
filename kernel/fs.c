@@ -379,11 +379,12 @@ iunlockput(struct inode *ip)
 // Return the disk block address of the nth block in inode ip.
 // If there is no such block, bmap allocates one.
 // returns 0 if out of disk space.
+// 替换 fs.c 中现有的 bmap 函数为下面实现
 static uint
 bmap(struct inode *ip, uint bn)
 {
-  uint addr, *a;
-  struct buf *bp;
+  uint addr, *a, *aa;
+  struct buf *bp, *bp2;
 
   if(bn < NDIRECT){
     if((addr = ip->addrs[bn]) == 0){
@@ -410,25 +411,78 @@ bmap(struct inode *ip, uint bn)
       addr = balloc(ip->dev);
       if(addr){
         a[bn] = addr;
-        log_write(bp);
+        log_write(bp); 
       }
     }
     brelse(bp);
     return addr;
   }
 
+  // 3) double-indirect
+  bn -= NINDIRECT; // now index into double-indirect area
+  if(bn < NINDIRECT * NINDIRECT){
+    // allocate double-indirect block if needed
+    if((addr = ip->addrs[NDIRECT+1]) == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[NDIRECT+1] = addr;
+    }
+
+    // read double-indirect block (it contains NINDIRECT uints, each is a block# of an indirect block)
+    bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
+    aa = (uint*)bp->data;
+
+    uint idx1 = bn / NINDIRECT; // which indirect block within the double-indirect
+    uint idx2 = bn % NINDIRECT; // which entry inside that indirect block
+
+    // ensure the referenced indirect block exists (allocate if not)
+    if(aa[idx1] == 0){
+      uint newind = balloc(ip->dev);
+      if(newind == 0){
+        brelse(bp);
+        return 0;
+      }
+      aa[idx1] = newind;
+      log_write(bp);               // persist change to double-indirect block
+    }
+
+    // read the selected indirect block
+    bp2 = bread(ip->dev, aa[idx1]);
+    a = (uint*)bp2->data;
+    if(a[idx2] == 0){
+      uint newblk = balloc(ip->dev);
+      if(newblk == 0){
+        brelse(bp2);
+        brelse(bp);
+        return 0;
+      }
+      a[idx2] = newblk;
+      log_write(bp2);             // persist change to indirect block
+    }
+    addr = a[idx2];
+
+    brelse(bp2);
+    brelse(bp);
+    return addr;
+  }
+
   panic("bmap: out of range");
+  return 0;
 }
+
 
 // Truncate inode (discard contents).
 // Caller must hold ip->lock.
+// 替换 fs.c 中现有的 itrunc 函数为下面实现
 void
 itrunc(struct inode *ip)
 {
   int i, j;
-  struct buf *bp;
-  uint *a;
+  struct buf *bp, *bp2;
+  uint *a, *aa;
 
+  // free direct blocks
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
       bfree(ip->dev, ip->addrs[i]);
@@ -436,6 +490,7 @@ itrunc(struct inode *ip)
     }
   }
 
+  // free single-indirect block and its data blocks
   if(ip->addrs[NDIRECT]){
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
@@ -446,6 +501,27 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // free double-indirect: for each indirect block it points to, free that indirect block's data blocks, then free the indirect block itself
+  if(ip->addrs[NDIRECT+1]){
+    bp = bread(ip->dev, ip->addrs[NDIRECT+1]);
+    aa = (uint*)bp->data;
+    for(i = 0; i < NINDIRECT; i++){
+      if(aa[i]){
+        bp2 = bread(ip->dev, aa[i]);
+        a = (uint*)bp2->data;
+        for(j = 0; j < NINDIRECT; j++){
+          if(a[j])
+            bfree(ip->dev, a[j]);
+        }
+        brelse(bp2);
+        bfree(ip->dev, aa[i]); // free the indirect block itself
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT+1]); // free the double-indirect block
+    ip->addrs[NDIRECT+1] = 0;
   }
 
   ip->size = 0;
